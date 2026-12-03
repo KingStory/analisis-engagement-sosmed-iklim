@@ -94,7 +94,7 @@ if data.empty:
 
 data = add_engagement_label(data)
 
-overview, eda, clustering, models, trends, rules, diagnostics, benchmark = st.tabs([
+overview, eda, clustering, models, trends, rules_tab, diagnostics, benchmark = st.tabs([
     "Overview",
     "Descriptive EDA",
     "Clustering",
@@ -235,7 +235,7 @@ with models:
 
 with trends:
     st.subheader("Tren mingguan")
-    rules, weekly = calculate_association_rules(data)
+    _, weekly = calculate_association_rules(data)
     if weekly.empty:
         st.info("Kolom tanggal tidak memiliki nilai yang valid.")
     else:
@@ -253,7 +253,7 @@ with trends:
             "Tidak ada interval ketidakpastian, data masa depan, atau validasi out-of-time."
         )
 
-with rules:
+with rules_tab:
     st.subheader("Aturan asosiasi deskriptif")
     rules_data, weekly = calculate_association_rules(data, permutations=100)
     if rules_data.empty:
