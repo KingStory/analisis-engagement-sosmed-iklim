@@ -145,15 +145,15 @@ with eda:
     c1, c2 = st.columns(2)
     with c1:
         fig = px.histogram(data, x="engagement_likes", nbins=30, title="Distribusi likes")
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
     with c2:
         fig = px.box(data, x="climate_topic", y="total_engagement", title="Engagement per topik")
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
 
     c1, c2 = st.columns(2)
     with c1:
         fig = px.histogram(data, x="post_sentiment", title="Distribusi sentimen")
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
     with c2:
         fig = px.scatter(
             data,
@@ -163,7 +163,7 @@ with eda:
             hover_data=["post_id", "climate_topic", "post_sentiment"],
             title="Followers vs likes",
         )
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
 
 with clustering:
     st.subheader("Clustering engagement")
@@ -182,7 +182,7 @@ with clustering:
                 avg_followers=("user_followers", "mean"),
             )
         )
-        st.dataframe(summary, use_container_width=True)
+        st.dataframe(summary, width="stretch")
         fig = px.scatter(
             clustered,
             x="engagement_likes",
@@ -192,7 +192,7 @@ with clustering:
             hover_data=["post_id", "platform", "climate_topic"],
             title="Cluster likes vs comments",
         )
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
     st.caption(
         "Caveat: K-Means menggunakan likes, shares, comments, dan followers yang distandardisasi. "
         "Cluster tidak memiliki makna sosial otomatis dan sensitif terhadap skala/outlier."
@@ -213,7 +213,7 @@ with models:
         c1.metric("Model terbaik", classification_benchmark["best_name"])
         c2.metric("ROC-AUC held-out", f"{best_row['roc_auc']:.3f}")
         c3.metric("Accuracy held-out", f"{best_row['accuracy']:.3f}")
-        st.dataframe(classification_table, use_container_width=True)
+        st.dataframe(classification_table, width="stretch")
         st.caption(
             f"Split temporal 80/20; train={classification_benchmark['train_rows']:,}, "
             f"test={classification_benchmark['test_rows']:,}. "
@@ -231,7 +231,7 @@ with models:
             median_total_engagement=("total_engagement", "median"),
         )
     )
-    st.dataframe(sentiment_summary, use_container_width=True)
+    st.dataframe(sentiment_summary, width="stretch")
 
 with trends:
     st.subheader("Tren mingguan")
@@ -245,9 +245,9 @@ with trends:
             y=["likes", "shares", "comments"],
             title="Likes, shares, dan comments per minggu",
         )
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
         fig = px.bar(weekly, x="week", y="posts", title="Volume posting per minggu")
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
         st.caption(
             "Caveat: Grafik menunjukkan tren deskriptif, bukan forecast. "
             "Tidak ada interval ketidakpastian, data masa depan, atau validasi out-of-time."
@@ -261,7 +261,7 @@ with rules_tab:
     else:
         st.dataframe(
             rules_data.head(30),
-            use_container_width=True,
+            width="stretch",
         )
     st.caption(
         "Caveat: Rules dibentuk dari platform, sentimen, topik iklim, dan call-to-action. "
@@ -279,7 +279,7 @@ with diagnostics:
         c1.metric("Model terbaik", regression_benchmark["best_name"])
         c2.metric("Test R-squared", f"{best_row['r2']:.3f}")
         c3.metric("Test RMSE", f"{best_row['rmse']:,.2f}")
-        st.dataframe(regression_table, use_container_width=True)
+        st.dataframe(regression_table, width="stretch")
         st.caption(
             f"Split temporal 80/20; train={regression_benchmark['train_rows']:,}, "
             f"test={regression_benchmark['test_rows']:,}. "
@@ -316,7 +316,7 @@ with benchmark:
 
 st.divider()
 st.subheader("Data terfilter")
-st.dataframe(data, use_container_width=True)
+st.dataframe(data, width="stretch")
 
 csv_buffer = io.StringIO()
 data.drop(columns=["engagement_level"], errors="ignore").to_csv(csv_buffer, index=False)
