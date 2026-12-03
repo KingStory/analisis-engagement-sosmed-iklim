@@ -4,6 +4,8 @@ import pytest
 
 from analysis_utils import (
     add_engagement_label,
+    benchmark_high_low_models,
+    benchmark_likes_regression,
     calculate_association_rules,
     fit_high_low_model,
     fit_likes_diagnostics,
@@ -74,3 +76,14 @@ def test_association_rules_return_weekly_trends():
     assert isinstance(rules, pd.DataFrame)
     assert isinstance(weekly, pd.DataFrame)
     assert "week" in weekly.columns
+
+
+def test_model_benchmarks_select_models():
+    data = normalize_notebook_data(notebook_sample())
+    classification = benchmark_high_low_models(data)
+    regression = benchmark_likes_regression(data)
+
+    assert classification["benchmark"]["roc_auc"].between(0, 1).all()
+    assert classification["best_name"] in set(classification["benchmark"]["model"])
+    assert regression["benchmark"]["rmse"].min() >= 0
+    assert regression["best_name"] in set(regression["benchmark"]["model"])

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -9,6 +10,8 @@ import streamlit as st
 
 from analysis_utils import (
     add_engagement_label,
+    benchmark_high_low_models,
+    benchmark_likes_regression,
     calculate_association_rules,
     fit_high_low_model,
     fit_likes_diagnostics,
@@ -39,22 +42,18 @@ uploaded_file = st.sidebar.file_uploader(
     type=["csv", "xlsx", "xls"],
 )
 
-if uploaded_file is None:
-    st.info("Unggah file CSV atau Excel dengan skema kolom notebook.")
-    st.markdown(
-        """
-        **Kolom wajib**
-
-        `post_id`, `post_date`, `platform`, `hashtag`, `post_text`,
-        `engagement_likes`, `engagement_shares`, `engagement_comments`,
-        `user_followers`, `user_location`, `post_sentiment`, `climate_topic`,
-        `call_to_action`
-        """
-    )
-    st.stop()
+default_dataset = Path(__file__).resolve().parent / "data" / "sustainability_social_media_posts.csv"
 
 try:
-    raw_data = load_uploaded_file(uploaded_file, uploaded_file.name)
+    if uploaded_file is not None:
+        raw_data = load_uploaded_file(uploaded_file, uploaded_file.name)
+        st.sidebar.success("Menggunakan file upload")
+    else:
+        if not default_dataset.exists():
+            st.error("Dataset bawaan tidak ditemukan.")
+            st.stop()
+        raw_data = pd.read_csv(default_dataset)
+        st.sidebar.success("Menggunakan dataset bawaan")
     data = normalize_notebook_data(raw_data)
 except (ValueError, pd.errors.ParserError) as exc:
     st.error(str(exc))
@@ -95,7 +94,7 @@ if data.empty:
 
 data = add_engagement_label(data)
 
-overview, eda, clustering, models, trends, rules, diagnostics = st.tabs([
+overview, eda, clustering, models, trends, rules, diagnostics, benchmark = st.tabs([
     "Overview",
     "Descriptive EDA",
     "Clustering",
@@ -103,6 +102,7 @@ overview, eda, clustering, models, trends, rules, diagnostics = st.tabs([
     "Weekly Trends",
     "Association Rules",
     "Regression Diagnostics",
+    "Model Benchmark",
 ])
 
 with overview:
@@ -166,7 +166,7 @@ with eda:
         st.plotly_chart(fig, use_container_width=True)
 
 with clustering:
-    st.subsection("Clustering engagement") if hasattr(st, "subsection") else st.subheader("Clustering engagement")
+    st.subheader("Clustering engagement")
     cluster_count = st.slider("Jumlah cluster", 2, min(6, max(2, len(data))), 3)
     clustered, model = run_clustering(data, cluster_count)
     if model is None:
@@ -206,14 +206,18 @@ with models:
         + ", ".join(LEAKAGE_EXCLUDED_COLUMNS)
     )
     try:
-        metrics = fit_high_low_model(data)
+        classification_benchmark = benchmark_high_low_models(data)
+        classification_table = classification_benchmark["benchmark"]
+        best_row = classification_table.iloc[0]
         c1, c2, c3 = st.columns(3)
-        c1.metric("Accuracy", f"{metrics['accuracy']:.3f}")
-        c2.metric("ROC-AUC", "N/A" if metrics["roc_auc"] is None else f"{metrics['roc_auc']:.3f}")
-        c3.metric("Test rows", f"{metrics['test_rows']:,}")
+        c1.metric("Model terbaik", classification_benchmark["best_name"])
+        c2.metric("ROC-AUC held-out", f"{best_row['roc_auc']:.3f}")
+        c3.metric("Accuracy held-out", f"{best_row['accuracy']:.3f}")
+        st.dataframe(classification_table, use_container_width=True)
         st.caption(
-            "Logistic regression hanya sebagai baseline. Dengan split acak, metrik "
-            "cenderung optimistis untuk data temporal. Tidak ada interpretasi kausal."
+            f"Split temporal 80/20; train={classification_benchmark['train_rows']:,}, "
+            f"test={classification_benchmark['test_rows']:,}. "
+            "TF-IDF dipakai untuk post_text, sementara engagement components tetap dikeluarkan."
         )
     except ValueError as exc:
         st.warning(str(exc))
@@ -268,25 +272,47 @@ with rules:
 with diagnostics:
     st.subheader("Regresi likes")
     try:
-        diagnostic = fit_likes_diagnostics(data)
-        c1, c2 = st.columns(2)
-        c1.metric("Test R-squared", f"{diagnostic['r2']:.3f}")
-        c2.metric("Test RMSE", f"{diagnostic['rmse']:,.2f}")
-        fitted = diagnostic["fitted"]
-        fig = px.scatter(
-            fitted,
-            x="predicted",
-            y="residual",
-            title="Residual vs fitted",
-        )
-        fig.add_hline(y=0, line_dash="dash")
-        st.plotly_chart(fig, use_container_width=True)
+        regression_benchmark = benchmark_likes_regression(data)
+        regression_table = regression_benchmark["benchmark"]
+        best_row = regression_table.iloc[0]
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Model terbaik", regression_benchmark["best_name"])
+        c2.metric("Test R-squared", f"{best_row['r2']:.3f}")
+        c3.metric("Test RMSE", f"{best_row['rmse']:,.2f}")
+        st.dataframe(regression_table, use_container_width=True)
         st.caption(
-            "Diagnostik menggunakan likes sebagai outcome dan hanya memakai followers serta "
-            "fitur konten/demografi. Shares dan comments tidak dimasukkan sebagai prediktor."
+            f"Split temporal 80/20; train={regression_benchmark['train_rows']:,}, "
+            f"test={regression_benchmark['test_rows']:,}. "
+            "Shares dan comments dikeluarkan sebagai prediktor."
+        )
+        st.info(
+            "R-squared negatif atau mendekati nol berarti model tidak lebih baik daripada "
+            "baseline rata-rata pada held-out time period. Nilai tersebut harus dilaporkan "
+            "dengan jujur dan bukan disamarkan sebagai performa baik."
         )
     except ValueError as exc:
         st.warning(str(exc))
+
+with benchmark:
+    st.subheader("Pemilihan model yang sesuai untuk deployment")
+    st.markdown(
+        """
+        **Pemilihan otomatis**
+
+        - Klasifikasi high/low membandingkan Logistic Regression, Random Forest, dan Extra Trees
+          pada split temporal 80/20, dipilih berdasarkan ROC-AUC held-out.
+        - Hasil teks diproses TF-IDF; atribut struktural memakai one-hot encoding.
+        - Regresi likes membandingkan Ridge, Random Forest, Extra Trees, dan Gradient Boosting,
+          dipilih berdasarkan R-squared tertinggi dan RMSE terendah.
+
+        **Kebijakan deploy**
+
+        Jika held-out ROC-AUC mendekati 0.5 atau regresi memiliki R-squared negatif,
+        model tidak dianggap layak untuk prediksi operasional dan hanya ditampilkan sebagai
+        model baseline eksperimental. Untuk deployment, lebih aman menyediakan insight
+        deskriptif, clustering, dan confidence caveat daripada klaim prediktif.
+        """
+    )
 
 st.divider()
 st.subheader("Data terfilter")

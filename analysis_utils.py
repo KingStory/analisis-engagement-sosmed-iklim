@@ -5,8 +5,16 @@ import pandas as pd
 from sklearn.cluster import KMeans
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
-from sklearn.linear_model import LogisticRegression, LinearRegression
-from sklearn.metrics import accuracy_score, mean_squared_error, r2_score
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression, LinearRegression, Ridge
+from sklearn.ensemble import (
+    ExtraTreesClassifier,
+    ExtraTreesRegressor,
+    GradientBoostingRegressor,
+    RandomForestClassifier,
+    RandomForestRegressor,
+)
+from sklearn.metrics import accuracy_score, f1_score, mean_squared_error, r2_score, roc_auc_score
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
@@ -243,3 +251,205 @@ def calculate_association_rules(
                 total_engagement=("total_engagement", "sum"),
             )
     return rules, weekly
+
+
+def benchmark_high_low_models(data: pd.DataFrame) -> dict[str, object]:
+    model_data = add_engagement_label(data).sort_values("post_date")
+    model_data["post_text"] = model_data["post_text"].fillna("Unknown").astype(str)
+
+    categorical = [
+        "platform",
+        "hashtag",
+        "user_location",
+        "post_sentiment",
+        "climate_topic",
+        "call_to_action",
+    ]
+    numeric = ["user_followers"]
+    features = categorical + numeric + ["post_text"]
+    X = model_data[features]
+    y = model_data["engagement_level"].map({"low": 0, "high": 1})
+
+    split_at = max(1, int(len(model_data) * 0.8))
+    random_fallback = (
+        split_at >= len(model_data)
+        or y.iloc[:split_at].nunique() < 2
+        or y.iloc[split_at:].nunique() < 2
+    )
+    if random_fallback:
+        X_train, X_test, y_train, y_test = train_test_split(
+            X,
+            y,
+            test_size=0.2,
+            random_state=42,
+            stratify=y,
+        )
+        split_date = None
+    else:
+        X_train, X_test = X.iloc[:split_at], X.iloc[split_at:]
+        y_train, y_test = y.iloc[:split_at], y.iloc[split_at:]
+        split_date = model_data.iloc[split_at]["post_date"]
+
+    preprocessor = ColumnTransformer(
+        [
+            ("numeric", Pipeline([
+                ("imputer", SimpleImputer(strategy="median")),
+                ("scale", StandardScaler()),
+            ]), numeric),
+            ("categorical", Pipeline([
+                ("imputer", SimpleImputer(strategy="most_frequent")),
+                ("encode", OneHotEncoder(handle_unknown="ignore")),
+            ]), categorical),
+            ("text", TfidfVectorizer(
+                max_features=500,
+                ngram_range=(1, 2),
+                stop_words="english",
+            ), "post_text"),
+        ]
+    )
+
+    candidates = {
+        "Logistic + TF-IDF": LogisticRegression(
+            max_iter=1000,
+            class_weight="balanced",
+        ),
+        "Random Forest + TF-IDF": RandomForestClassifier(
+            n_estimators=120,
+            max_depth=12,
+            min_samples_leaf=5,
+            class_weight="balanced",
+            random_state=42,
+            n_jobs=-1,
+        ),
+        "Extra Trees + TF-IDF": ExtraTreesClassifier(
+            n_estimators=120,
+            max_depth=12,
+            min_samples_leaf=5,
+            class_weight="balanced",
+            random_state=42,
+            n_jobs=-1,
+        ),
+    }
+
+    rows = []
+    fitted = {}
+    for name, candidate in candidates.items():
+        model = Pipeline([
+            ("preprocess", preprocessor),
+            ("classifier", candidate),
+        ])
+        model.fit(X_train, y_train)
+        predictions = model.predict(X_test)
+        probabilities = model.predict_proba(X_test)[:, 1]
+        rows.append({
+            "model": name,
+            "accuracy": float(accuracy_score(y_test, predictions)),
+            "f1": float(f1_score(y_test, predictions)),
+            "roc_auc": float(roc_auc_score(y_test, probabilities)),
+        })
+        fitted[name] = model
+
+    benchmark = pd.DataFrame(rows).sort_values(
+        ["roc_auc", "f1", "accuracy"],
+        ascending=False,
+    )
+    best_name = str(benchmark.iloc[0]["model"])
+    return {
+        "benchmark": benchmark,
+        "best_name": best_name,
+        "model": fitted[best_name],
+        "train_rows": len(X_train),
+        "test_rows": len(X_test),
+        "split_date": split_date,
+    }
+
+
+def benchmark_likes_regression(data: pd.DataFrame) -> dict[str, object]:
+    model_data = data.sort_values("post_date").copy()
+    model_data["post_text"] = model_data["post_text"].fillna("Unknown").astype(str)
+
+    categorical = [
+        "platform",
+        "hashtag",
+        "user_location",
+        "post_sentiment",
+        "climate_topic",
+        "call_to_action",
+    ]
+    numeric = ["user_followers"]
+    features = categorical + numeric + ["post_text"]
+    X = model_data[features]
+    y = model_data["engagement_likes"]
+
+    split_at = max(1, int(len(model_data) * 0.8))
+    if split_at >= len(model_data) or len(model_data) - split_at < 5:
+        raise ValueError("Minimal data untuk split temporal regresi tidak terpenuhi.")
+
+    preprocessor = ColumnTransformer(
+        [
+            ("numeric", Pipeline([
+                ("imputer", SimpleImputer(strategy="median")),
+                ("scale", StandardScaler()),
+            ]), numeric),
+            ("categorical", Pipeline([
+                ("imputer", SimpleImputer(strategy="most_frequent")),
+                ("encode", OneHotEncoder(handle_unknown="ignore")),
+            ]), categorical),
+            ("text", TfidfVectorizer(
+                max_features=500,
+                ngram_range=(1, 2),
+                stop_words="english",
+            ), "post_text"),
+        ]
+    )
+
+    candidates = {
+        "Ridge + TF-IDF": Ridge(alpha=10),
+        "Random Forest + TF-IDF": RandomForestRegressor(
+            n_estimators=120,
+            max_depth=12,
+            min_samples_leaf=5,
+            random_state=42,
+            n_jobs=-1,
+        ),
+        "Extra Trees + TF-IDF": ExtraTreesRegressor(
+            n_estimators=120,
+            max_depth=12,
+            min_samples_leaf=5,
+            random_state=42,
+            n_jobs=-1,
+        ),
+        "Gradient Boosting + TF-IDF": GradientBoostingRegressor(random_state=42),
+    }
+
+    rows = []
+    fitted = {}
+    X_train, X_test = X.iloc[:split_at], X.iloc[split_at:]
+    y_train, y_test = y.iloc[:split_at], y.iloc[split_at:]
+    for name, candidate in candidates.items():
+        model = Pipeline([
+            ("preprocess", preprocessor),
+            ("regressor", candidate),
+        ])
+        model.fit(X_train, y_train)
+        predictions = model.predict(X_test)
+        rows.append({
+            "model": name,
+            "r2": float(r2_score(y_test, predictions)),
+            "rmse": float(mean_squared_error(y_test, predictions) ** 0.5),
+        })
+        fitted[name] = model
+
+    benchmark = pd.DataFrame(rows).sort_values(
+        ["r2", "rmse"],
+        ascending=[False, True],
+    )
+    best_name = str(benchmark.iloc[0]["model"])
+    return {
+        "benchmark": benchmark,
+        "best_name": best_name,
+        "model": fitted[best_name],
+        "train_rows": len(X_train),
+        "test_rows": len(X_test),
+        "split_date": model_data.iloc[split_at]["post_date"],
+    }

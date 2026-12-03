@@ -17,6 +17,13 @@ python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
+## Dataset bawaan
+
+Repositori menyertakan
+`data/sustainability_social_media_posts.csv` (3.144 baris) sebagai dataset default.
+Pengguna juga dapat mengganti dataset melalui uploader CSV/Excel. Semua analisis harus
+memenuhi kolom skema notebook yang tercantum di bawah.
+
 ## Kolom wajib
 
 Unggah CSV atau Excel (.xlsx/.xls) dengan kolom persis berikut:
@@ -54,3 +61,14 @@ tetapi tidak dihitung dalam tren mingguan.
   aplikasi menampilkan temuan yang dihitung dari upload saat ini, bukan klaim key findings
   dari notebook tanpa data sumber. Pengguna harus membandingkan hasil dengan notebook asli
   sebelum menyimpulkan temuan historis.
+
+## Pemilihan model
+
+- Klasifikasi high/low membandingkan Logistic Regression, Random Forest, dan Extra Trees
+  dengan TF-IDF pada `post_text`, split temporal 80/20, dan pemilihan berdasarkan ROC-AUC held-out.
+- Likes regression membandingkan Ridge, Random Forest, Extra Trees, dan Gradient Boosting
+  dengan evaluasi R-squared dan RMSE temporal.
+- Likes, shares, dan comments tidak boleh digunakan sebagai fitur untuk target high/low
+  maupun likes regression agar terhindar dari leakage.
+- Jika performa held-out mendekati baseline atau negatif, app menjelaskan bahwa model
+  eksperimental tidak layak dipakai untuk prediksi operasional.
