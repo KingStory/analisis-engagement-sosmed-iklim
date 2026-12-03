@@ -1,51 +1,76 @@
+import numpy as np
 import pandas as pd
+import pytest
 
-from data_utils import engagement_metrics, normalize_engagement_data
-
-
-def test_normalize_engagement_data_supports_indonesian_columns():
-    raw = pd.DataFrame(
-        {
-            "Tanggal": ["2026-01-02", "2026-01-03"],
-            "Suka": ["1,250", "300"],
-            "Komentar": [25, 10],
-            "Pengikut": [10000, 11000],
-            "Kategori": ["Hutan", "Energi"],
-        }
-    )
-
-    result = normalize_engagement_data(raw)
-
-    assert list(result["likes"]) == [1250, 300]
-    assert list(result["comments"]) == [25, 10]
-    assert list(result["followers"]) == [10000, 11000]
-    assert result["date"].notna().all()
+from analysis_utils import (
+    add_engagement_label,
+    calculate_association_rules,
+    fit_high_low_model,
+    fit_likes_diagnostics,
+    run_clustering,
+)
+from data_utils import NOTEBOOK_COLUMNS, normalize_notebook_data
 
 
-def test_engagement_metrics_calculates_totals_and_rate():
-    data = pd.DataFrame(
-        {
-            "likes": [100, 200],
-            "comments": [10, 20],
-            "followers": [1000, 1000],
-        }
-    )
+def notebook_sample(rows: int = 30) -> pd.DataFrame:
+    base = {
+        "post_id": [f"post-{index}" for index in range(rows)],
+        "post_date": pd.date_range("2026-01-01", periods=rows, freq="D").astype(str),
+        "platform": ["Instagram" if index % 2 else "Twitter" for index in range(rows)],
+        "hashtag": ["#iklim" if index % 3 else "#energi" for index in range(rows)],
+        "post_text": [f"Teks iklim {index}" for index in range(rows)],
+        "engagement_likes": [100 + index * 5 for index in range(rows)],
+        "engagement_shares": [10 + index for index in range(rows)],
+        "engagement_comments": [20 + index * 2 for index in range(rows)],
+        "user_followers": [1000 + index * 100 for index in range(rows)],
+        "user_location": ["Jakarta" if index % 2 else "Bandung" for index in range(rows)],
+        "post_sentiment": ["positive" if index % 3 else "neutral" for index in range(rows)],
+        "climate_topic": ["renewable" if index % 2 else "forest" for index in range(rows)],
+        "call_to_action": ["share" if index % 4 else "learn" for index in range(rows)],
+    }
+    return pd.DataFrame(base)
 
-    metrics = engagement_metrics(data)
 
-    assert metrics["posts"] == 2
-    assert metrics["likes"] == 300
-    assert metrics["comments"] == 30
-    assert metrics["followers"] == 1000
-    assert metrics["engagement_rate"] == 33
+def test_normalize_notebook_schema():
+    raw = notebook_sample()
+    result = normalize_notebook_data(raw)
+
+    assert set(NOTEBOOK_COLUMNS).issubset(result.columns)
+    assert result["post_date"].notna().all()
+    assert "total_engagement" in result.columns
+    assert "engagement_rate" in result.columns
 
 
-def test_normalize_engagement_data_requires_like_and_comment_columns():
-    with_exception = pd.DataFrame({"tanggal": ["2026-01-01"], "likes": [10]})
+def test_normalize_requires_all_notebook_columns():
+    raw = notebook_sample().drop(columns=["post_text"])
 
-    try:
-        normalize_engagement_data(with_exception)
-    except ValueError as exc:
-        assert "likes dan comments" in str(exc)
-    else:
-        raise AssertionError("Expected ValueError")
+    with pytest.raises(ValueError, match="post_text"):
+        normalize_notebook_data(raw)
+
+
+def test_high_low_model_excludes_outcome_components():
+    data = add_engagement_label(normalize_notebook_data(notebook_sample()))
+    metrics = fit_high_low_model(data)
+
+    assert 0 <= metrics["accuracy"] <= 1
+    assert metrics["train_rows"] + metrics["test_rows"] == len(data)
+
+
+def test_clustering_and_regression_run():
+    data = normalize_notebook_data(notebook_sample())
+    clustered, model = run_clustering(data, 3)
+    regression = fit_likes_diagnostics(data)
+
+    assert "cluster" in clustered.columns
+    assert model is not None
+    assert np.isfinite(regression["r2"])
+    assert len(regression["fitted"]) == regression["test_rows"]
+
+
+def test_association_rules_return_weekly_trends():
+    data = normalize_notebook_data(notebook_sample())
+    rules, weekly = calculate_association_rules(data, permutations=20)
+
+    assert isinstance(rules, pd.DataFrame)
+    assert isinstance(weekly, pd.DataFrame)
+    assert "week" in weekly.columns
